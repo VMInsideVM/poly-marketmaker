@@ -97,9 +97,13 @@ Built for **non-technical users**: install, double-click, a browser opens, you s
 
 > Run it 24/7 on a Linux VPS behind your own domain — see [`deploy/README.md`](deploy/README.md). HTTPS is mandatory; the private key crosses the network in plaintext over bare-IP HTTP.
 
-### macOS
+### macOS（Apple 芯片）
 
-**不再提供 macOS 安装包**（2026-07-28 起）。此前发布的 `.dmg` 未做 Apple 签名、也从未在真机上验证过，现已停止构建。macOS 用户可以按 [`deploy/README.md`](deploy/README.md) 的服务器模式自行从源码运行。
+从 [Releases](https://github.com/VMInsideVM/poly-marketmaker/releases) 下载 `PolymarketMarketMaker_Mac_arm64.dmg`，把应用拖进「应用程序」。
+
+- **仅 Apple 芯片（arm64）**；Intel Mac 请按 [`deploy/README.md`](deploy/README.md) 用服务器模式从源码运行。
+- **未做 Apple 签名/公证**：首次打开请右键点图标 →「打开」，再确认打开。
+- 数据目录：`~/Library/Application Support/PolymarketMarketMaker/`。
 
 ### 启动后 / After launch
 
@@ -262,10 +266,10 @@ powershell -ExecutionPolicy Bypass -File release.ps1
 - 版本号唯一来源：`version.py`（被 build / release / 自动更新共同读取）。
 - 发版需要已安装并登录的 [GitHub CLI](https://cli.github.com/)（`gh auth login`）。
 - 根目录若存在 `RELEASE_NOTES.md` 则作为 Release 说明，否则自动生成。
-- **发版只出 Windows 安装包**（2026-07-28 起）。Linux 服务器模式不需要安装包，更新走 `git fetch --tags` + `git reset --hard <tag>`，只要 tag 推上去即可。
-- **macOS 已停止构建**：`.github/workflows/build-mac.yml` 的 `release published` 自动触发已移除，只留手动触发（Actions 页填 tag 可给某个 Release 补挂 `.dmg`）。停发对客户端安全——`web/update.py` 的 `parse_release` 在 darwin 上找不到 `.dmg` 时判定「无可用更新」，不会报错。
+- **发版出 Windows 安装包**（本机 `release.ps1`），并自动触发 GitHub Actions 构建 macOS `.dmg` 挂到同一 Release。Linux 服务器模式不需要安装包，更新走 `git fetch --tags` + `git reset --hard <tag>`。
+- **macOS**：`.github/workflows/build-mac.yml` 在 Release 发布时构建 arm64 `.dmg`；也可在 Actions 页手动补挂。
 
-> Single source of version truth is `version.py`. `release.ps1` builds the Windows installer locally; Linux updates itself from the pushed git tag and needs no artifact. macOS builds are no longer published (the workflow keeps a manual trigger only).
+> Single source of version truth is `version.py`. `release.ps1` builds the Windows installer locally; the macOS workflow attaches an arm64 `.dmg` to the same Release. Linux updates itself from the pushed git tag and needs no artifact.
 
 ---
 

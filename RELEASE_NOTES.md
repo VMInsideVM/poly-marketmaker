@@ -1,3 +1,15 @@
+## v10.0.6 · 恢复 macOS（Apple 芯片）安装包
+
+随 Windows 安装包一并发布 Apple 芯片（arm64）的 `.dmg`。策略、配置和数据库不变，与 v10.0.5 行为一致。
+
+### 说明
+
+- 下载 `PolymarketMarketMaker_Mac_arm64.dmg`，拖到「应用程序」。
+- 未做 Apple 签名/公证：首次打开请右键点图标 →「打开」。
+- 仅支持 Apple 芯片 Mac；Intel Mac 请按服务器模式从源码运行。
+
+---
+
 ## v10.0.5 · 适配 Polymarket Data API v2，修复无法挂单和读取持仓
 
 Polymarket 于 2026 年 11 月 2 日停用了旧版 Data API。旧持仓接口返回 410，导致程序每轮读取持仓失败后跳过挂单，止盈／止损和低余额清仓检查也会跳过，持仓页面可能显示为空。
