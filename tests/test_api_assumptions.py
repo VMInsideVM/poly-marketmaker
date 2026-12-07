@@ -255,3 +255,56 @@ def test_main_runs_data_checks_under_existing_proxy_and_fails_release(monkeypatc
         ("https://data-api.polymarket.com/v2/activity", "http://127.0.0.1:7890"),
     ]
     assert len([r for r in checks.results if r[0] == "FAIL"]) == 2
+
+
+def test_gamma_tag_check_warns_when_market_absent_but_passes_tags(monkeypatch):
+    """奖励列表里有、Gamma 完全查不到 → WARN；查到的都带对标签 → 标签项仍 PASS。"""
+    from config import CATEGORY_QUERY_TAG
+
+    rows_by_tag = {}
+    details = {}
+    for i, (slug, tag) in enumerate(CATEGORY_QUERY_TAG.items()):
+        cid_ok = f"0xok{i:02d}" + "ab" * 30
+        rows_by_tag[tag] = [{"condition_id": cid_ok}]
+        details[cid_ok] = {"tag_slugs": [tag, "extra"]}
+        if slug == "weather":
+            cid_gone = "0xgone" + "cd" * 30
+            rows_by_tag[tag].append({"condition_id": cid_gone})
+
+    def fake_rewards(*, tag_slug=None, max_pages=1, **_):
+        return list(rows_by_tag.get(tag_slug, []))
+
+    monkeypatch.setattr(checks.PolymarketAPI, "get_rewards_markets", fake_rewards)
+    monkeypatch.setattr(
+        checks.PolymarketAPI, "gamma_market_details", lambda cids: details
+    )
+
+    checks.check_gamma_tags_match_categories()
+
+    levels = {r[1]: r[0] for r in checks.results}
+    assert levels["Gamma 市场标签"] == "PASS"
+    assert levels["Gamma 市场缺失"] == "WARN"
+    assert not any(r[0] == "FAIL" for r in checks.results)
+
+
+def test_gamma_tag_check_fails_when_returned_market_missing_tag(monkeypatch):
+    """Gamma 查到了市场却没有对应品类标签 → FAIL（补标签前提坏了）。"""
+    from config import CATEGORY_QUERY_TAG
+
+    _slug, tag = next(iter(CATEGORY_QUERY_TAG.items()))
+    cid = "0xbad" + "ee" * 30
+
+    def fake_rewards(*, tag_slug=None, max_pages=1, **_):
+        if tag_slug == tag:
+            return [{"condition_id": cid}]
+        return []
+
+    def fake_details(cids):
+        return {cid: {"tag_slugs": ["not-the-right-tag"]}} if cid in cids else {}
+
+    monkeypatch.setattr(checks.PolymarketAPI, "get_rewards_markets", fake_rewards)
+    monkeypatch.setattr(checks.PolymarketAPI, "gamma_market_details", fake_details)
+
+    checks.check_gamma_tags_match_categories()
+
+    assert any(r[0] == "FAIL" and r[1] == "Gamma 市场标签" for r in checks.results)

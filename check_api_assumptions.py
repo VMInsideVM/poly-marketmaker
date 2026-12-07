@@ -67,22 +67,44 @@ def check_category_tags():
 def check_gamma_tags_match_categories():
     """补品类标签的前提:奖励接口列在某品类下的市场,Gamma 的市场标签里要有该品类的查询标签。
 
-    奖励接口每个品类只翻 20 页,排在后面的市场靠 Gamma 标签补;对不上就补不了(或补错)。"""
+    奖励接口每个品类只翻 20 页,排在后面的市场靠 Gamma 标签补;对不上就补不了(或补错)。
+
+    Gamma 整条市场都查不到(连 closed=true 也没有)是另一回事:扫描侧对缺详情
+    fail-open,补标签本来就无从下手。那种记 WARN,不挡发版;只有「查到了却缺
+    该品类标签」才 FAIL。"""
     bad = []
+    absent = []
     for slug, tag in CATEGORY_QUERY_TAG.items():
         rows = PolymarketAPI.get_rewards_markets(tag_slug=tag, max_pages=1)[:10]
         details = PolymarketAPI.gamma_market_details([m["condition_id"] for m in rows])
-        miss = [
-            m["condition_id"]
-            for m in rows
-            if tag not in (details.get(m["condition_id"], {}).get("tag_slugs") or [])
-        ]
-        if miss:
-            bad.append(f"{slug}({tag}) {len(miss)}/{len(rows)} 个缺标签")
+        miss_tag = []
+        miss_market = []
+        for m in rows:
+            cid = m["condition_id"]
+            d = details.get(cid)
+            if not d:
+                miss_market.append(cid)
+                continue
+            if tag not in (d.get("tag_slugs") or []):
+                miss_tag.append(cid)
+        if miss_tag:
+            bad.append(f"{slug}({tag}) {len(miss_tag)}/{len(rows)} 个缺标签")
+        if miss_market:
+            absent.append(f"{slug}({tag}) {len(miss_market)}/{len(rows)}")
+    if absent:
+        record(
+            "WARN",
+            "Gamma 市场缺失",
+            "奖励列表有市场但 Gamma 完全查不到(补标签 fail-open): " + "; ".join(absent),
+        )
     if bad:
         record("FAIL", "Gamma 市场标签", "与奖励接口的品类对不上: " + "; ".join(bad))
     else:
-        record("PASS", "Gamma 市场标签", f"{len(CATEGORY_QUERY_TAG)} 个品类各抽 10 个都对得上")
+        record(
+            "PASS",
+            "Gamma 市场标签",
+            f"{len(CATEGORY_QUERY_TAG)} 个品类各抽 10 个都对得上",
+        )
 
 
 def check_gamma_batch(sample):
@@ -260,7 +282,14 @@ def check_data_api_activity():
     """奖励/返佣/赎回台账依赖活动流的真实金额及交易标识字段。"""
     _check_data_api_page(
         "activity",
-        ("proxy_wallet", "token_id", "condition_id", "type", "transaction_hash", "side"),
+        (
+            "proxy_wallet",
+            "token_id",
+            "condition_id",
+            "type",
+            "transaction_hash",
+            "side",
+        ),
         ("size", "usdc_size", "price"),
         ("timestamp",),
     )
