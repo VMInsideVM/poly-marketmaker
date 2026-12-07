@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14 # Apple 芯片 (arm64)
+    runs-on: macos-latest # Apple 芯片 (arm64)；排队时比钉死 macos-14 更容易拿到机
     steps:
       - uses: actions/checkout@v4
 
