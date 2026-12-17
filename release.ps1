@@ -51,11 +51,18 @@ if ($LASTEXITCODE -ne 0) { throw "git tag 失败" }
 if ($LASTEXITCODE -ne 0) { throw "git push tag 失败" }
 
 # 7) 创建 Release 并上传 setup.exe + .sha256
-#    根目录有 RELEASE_NOTES.md 则用它作发布说明,否则回退自动生成
+#    RELEASE_NOTES.md 按版本往下叠放。GitHub 这一版只取最上面一节，
+#    否则 10.0.7 的说明里会带上 10.0.6、10.0.5……
 $notesPath = "$root\RELEASE_NOTES.md"
 if (Test-Path $notesPath) {
-  Write-Host "使用 RELEASE_NOTES.md 作为发布说明" -ForegroundColor DarkGray
-  & gh release create $tag $setup $shaFile --title $tag --notes-file $notesPath
+  $raw = [System.IO.File]::ReadAllText($notesPath)
+  $sections = [regex]::Split($raw, '(?m)^(?=## )') | Where-Object { $_.Trim().StartsWith('## ') }
+  $latest = ($sections | Select-Object -First 1).Trim() + "`n"
+  $latestPath = "$root\RELEASE_NOTES.latest.md"
+  [System.IO.File]::WriteAllText($latestPath, $latest)
+  Write-Host "使用 RELEASE_NOTES.md 最上面一节作为发布说明" -ForegroundColor DarkGray
+  & gh release create $tag $setup $shaFile --title $tag --notes-file $latestPath
+  Remove-Item $latestPath -ErrorAction SilentlyContinue
 } else {
   & gh release create $tag $setup $shaFile --title $tag --generate-notes
 }
