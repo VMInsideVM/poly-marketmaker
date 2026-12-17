@@ -25,6 +25,15 @@ from api.proxy import parse_proxy, use_proxy, http_get, install_clob_proxy, para
 logger = logging.getLogger(__name__)
 
 
+def uses_position_id(market_info: dict) -> bool:
+    """CLOB ``/clob-markets`` 的 ``v`` 为 v2 时，这个 id 是新市场的 position id。
+
+    新客户端必须用 position_id 签名（交易所 V3）。仍当 token_id 签，Safe 校验
+    会失败，接口回 invalid POLY_GNOSIS_SAFE signature。
+    """
+    return str((market_info or {}).get("v") or "").lower() in ("v2", "2")
+
+
 def _proxied(method):
     """实例网络方法装饰器:调用期把代理上下文设为本钱包(self.proxy_url),使其内部
     CLOB(httpx 分发器)与 http_get(requests)调用都走该钱包代理——无论从采集线程、
@@ -328,6 +337,7 @@ class PolymarketAPI:
                 signature_type=signature_type,
                 funder=funder or derive_deposit_address(eoa_address),
             )
+        self._position_id_cache: dict[str, bool] = {}
 
     def get_address(self) -> str:
         """Return wallet address derived from private key."""
@@ -447,6 +457,44 @@ class PolymarketAPI:
 
     # --- Order Placement ---
 
+    def _asset_uses_position_id(self, asset_id: str) -> bool:
+        """查这个 id 该不该按 position id 签名。查不到就按旧 token id，下次再试。"""
+        cached = self._position_id_cache.get(asset_id)
+        if cached is not None:
+            return cached
+        try:
+            found = http_get(
+                f"{POLYMARKET_HOST}/markets-by-token/{asset_id}", timeout=10
+            )
+            found.raise_for_status()
+            body = found.json()
+            condition_id = body.get("condition_id") if isinstance(body, dict) else None
+            if not condition_id:
+                return False
+            info_resp = http_get(
+                f"{POLYMARKET_HOST}/clob-markets/{condition_id}", timeout=10
+            )
+            info_resp.raise_for_status()
+            info = info_resp.json()
+            uses = uses_position_id(info if isinstance(info, dict) else {})
+        except Exception as e:
+            logger.warning("查市场签名类型失败 asset=%s: %s", asset_id, e)
+            return False
+        self._position_id_cache[asset_id] = uses
+        return uses
+
+    def _limit_order_args(self, asset_id: str, price: float, size: int, side: str):
+        common = dict(price=price, size=float(size), side=side)
+        if self._asset_uses_position_id(asset_id):
+            return OrderArgs(position_id=asset_id, **common)
+        return OrderArgs(token_id=asset_id, **common)
+
+    def _market_order_args(self, asset_id: str, amount: float, side: str):
+        common = dict(amount=float(amount), side=side)
+        if self._asset_uses_position_id(asset_id):
+            return MarketOrderArgsV2(position_id=asset_id, **common)
+        return MarketOrderArgsV2(token_id=asset_id, **common)
+
     def place_limit_buy(
         self,
         token_id: str,
@@ -465,12 +513,7 @@ class PolymarketAPI:
 
         Returns dict with "orderID" and "status" keys.
         """
-        order_args = OrderArgs(
-            token_id=token_id,
-            price=price,
-            size=float(size),
-            side="BUY",
-        )
+        order_args = self._limit_order_args(token_id, price, size, "BUY")
         options = PartialCreateOrderOptions(
             tick_size=tick_size,
             neg_risk=neg_risk,
@@ -496,12 +539,7 @@ class PolymarketAPI:
 
         Returns dict with "orderID" and "status" keys.
         """
-        order_args = OrderArgs(
-            token_id=token_id,
-            price=price,
-            size=float(size),
-            side="SELL",
-        )
+        order_args = self._limit_order_args(token_id, price, size, "SELL")
         options = PartialCreateOrderOptions(
             tick_size=tick_size,
             neg_risk=neg_risk,
@@ -527,11 +565,7 @@ class PolymarketAPI:
         False here meant stop-loss could never market-sell a negative-risk
         position (2026-06-02 incident).
         """
-        market_args = MarketOrderArgsV2(
-            token_id=token_id,
-            amount=float(size),
-            side="SELL",
-        )
+        market_args = self._market_order_args(token_id, size, "SELL")
         options = PartialCreateOrderOptions(
             tick_size=tick_size,
             neg_risk=neg_risk,
@@ -555,12 +589,7 @@ class PolymarketAPI:
         (盘口瞬时假跌也卖不穿,自带防错杀)。neg_risk=None 走自动解析(与其它卖单一致,
         防负风险仓卖不出)。
         """
-        order_args = OrderArgs(
-            token_id=token_id,
-            price=price,
-            size=float(size),
-            side="SELL",
-        )
+        order_args = self._limit_order_args(token_id, price, size, "SELL")
         options = PartialCreateOrderOptions(
             tick_size=tick_size,
             neg_risk=neg_risk,

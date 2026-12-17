@@ -7,6 +7,7 @@ from api.polymarket_api import (
     PolymarketAPI,
     pick_funded_sig_type,
     resolve_signature_type,
+    uses_position_id,
 )
 
 
@@ -94,7 +95,10 @@ def _api_with_mock_client(mock_clob):
     temp = MagicMock()
     temp.get_address.return_value = "0xEOA"
     mock_clob.return_value = temp
-    return PolymarketAPI("0xpk", signature_type=2), temp
+    api = PolymarketAPI("0xpk", signature_type=2)
+    # 这些用例不测新旧市场分流，也不打真实 CLOB。
+    api._asset_uses_position_id = lambda asset_id: False
+    return api, temp
 
 
 class TestNegRiskAutoResolve:
@@ -142,6 +146,42 @@ class TestNegRiskAutoResolve:
         api.place_limit_buy("tok1", 0.30, 100, neg_risk=False)
         options = client.create_and_post_order.call_args.args[1]
         assert options.neg_risk is False
+
+
+class TestPositionIdRouting:
+    def test_v2_market_uses_position_id(self):
+        assert uses_position_id({"v": "v2"}) is True
+        assert uses_position_id({"v": "v1"}) is False
+        assert uses_position_id({}) is False
+
+    @patch("api.polymarket_api.derive_deposit_address", return_value="0xDerivedSafe")
+    @patch("api.polymarket_api.ClobClient")
+    def test_limit_buy_signs_v2_outcome_as_position_id(self, mock_clob, _mock_derive):
+        api, client = _api_with_mock_client(mock_clob)
+        api._asset_uses_position_id = lambda asset_id: True
+        client.create_and_post_order.return_value = {
+            "success": True,
+            "status": "live",
+            "orderID": "1",
+        }
+        api.place_limit_buy("pos-1", 0.10, 5, tick_size="0.01")
+        order = client.create_and_post_order.call_args.args[0]
+        assert order.position_id == "pos-1"
+        assert order.token_id is None
+
+    @patch("api.polymarket_api.derive_deposit_address", return_value="0xDerivedSafe")
+    @patch("api.polymarket_api.ClobClient")
+    def test_market_sell_signs_v2_outcome_as_position_id(self, mock_clob, _mock_derive):
+        api, client = _api_with_mock_client(mock_clob)
+        api._asset_uses_position_id = lambda asset_id: True
+        client.create_and_post_market_order.return_value = {
+            "success": True,
+            "status": "matched",
+        }
+        api.place_market_sell("pos-1", 5, tick_size="0.01")
+        order = client.create_and_post_market_order.call_args.args[0]
+        assert order.position_id == "pos-1"
+        assert order.token_id is None
 
 
 class TestMarketSellUsesFAK:
